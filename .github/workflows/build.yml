@@ -1,0 +1,64 @@
+name: Build APK PrismaDroid
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Project boleh di-upload sebagai satu file ZIP, atau sebagai folder biasa.
+      - name: Siapkan project
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 1 ]; then
+            echo "::error::Ada lebih dari satu ZIP di repository. Sisakan satu saja."; exit 1
+          fi
+          if [ ${#zips[@]} -eq 1 ]; then
+            unzip -q "${zips[0]}" -d "$RUNNER_TEMP/src"
+            root="$RUNNER_TEMP/src"
+          else
+            root="$GITHUB_WORKSPACE"
+          fi
+          settings=$(find "$root" -maxdepth 3 -name settings.gradle | head -n 1)
+          if [ -z "$settings" ]; then
+            echo "::error::settings.gradle tidak ditemukan. Upload ZIP project atau isinya."; exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$settings")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '7.5.1'
+
+      - name: Build APK debug
+        run: |
+          set -o pipefail
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Simpan APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: PrismaDroid-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Simpan log bila gagal
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
